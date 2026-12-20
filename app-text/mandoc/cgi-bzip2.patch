@@ -1,0 +1,14 @@
+--- a/read.c
++++ b/read.c
+@@ -604,5 +604,11 @@
+         else
+                 curp->man->filesec = '\0';
+ 
++	if (curp->gzip == 0 && curp->bzip2 == 0 &&
++	    (cp = strrchr(filename, '.')) != NULL) {
++		curp->gzip = (strcmp(cp + 1, "gz") == 0);
++		curp->bzip2 = (strcmp(cp + 1, "bz2") == 0);
++	}
++
+ 	if (read_whole_file(curp, fd, &blk, &with_mmap) == -1)
+ 		return;

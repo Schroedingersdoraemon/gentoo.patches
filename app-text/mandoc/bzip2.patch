@@ -1,0 +1,136 @@
+--- a/configure
++++ b/configure
+@@ -432,3 +432,3 @@
+ # --- LDADD ---
+-LDADD="${LDADD} ${LD_NANOSLEEP} ${LD_RECVMSG} ${LD_OHASH} -lz"
++LDADD="${LDADD} ${LD_NANOSLEEP} ${LD_RECVMSG} ${LD_OHASH} -lz -lbz2"
+ echo "selected LDADD=\"${LDADD}\"" 1>&2
+--- a/main.c
++++ b/main.c
+@@ -543,2 +543,5 @@
+ 						ep -= 3;
++					else if (ep - sec > 4 &&
++					    strncmp(ep - 4, ".bz2", 4) == 0)
++						ep -= 4;
+ 					if ((size_t)(ep - sec) < ssz + 3 ||
+--- a/mandocdb.c
++++ b/mandocdb.c
+@@ -651,3 +651,5 @@
+ 				fsec = strrchr(ff->fts_name, '.');
+-				if (fsec == NULL || strcmp(fsec+1, "gz"))
++				if (fsec == NULL ||
++				    (strcmp(fsec+1, "gz") &&
++				     strcmp(fsec+1, "bz2")))
+ 					break;
+@@ -1218,2 +1220,8 @@
+ 			}
++			if (mlink_dest == NULL) {
++				mandoc_asprintf(&cp, "%s.bz2", meta->sodest);
++				mlink_dest = ohash_find(&mlinks,
++				    ohash_qlookup(&mlinks, cp));
++				free(cp);
++			}
+ 			if (mlink_dest != NULL) {
+--- a/read.c
++++ b/read.c
+@@ -40,2 +40,3 @@
+ #include <zlib.h>
++#include <bzlib.h>
+ 
+@@ -62,2 +63,3 @@
+ 	int		  gzip; /* current input file is gzipped */
++	int		  bzip2; /* current input file is bzip2'd */
+ 	int		  filenc; /* encoding of the current file */
+@@ -438,5 +440,7 @@
+ 	gzFile		 gz;
++	BZFILE		*bz;
++	const char	*bzerrstr;
+ 	size_t		 off;
+ 	ssize_t		 ssz;
+-	int		 gzerrnum, retval;
++	int		 bzerrnum, gzerrnum, retval;
+ 
+@@ -454,3 +458,3 @@
+ 
+-	if (curp->gzip == 0 && S_ISREG(st.st_mode)) {
++	if (curp->gzip == 0 && curp->bzip2 == 0 && S_ISREG(st.st_mode)) {
+ 		if (st.st_size > 0x7fffffff) {
+@@ -487,2 +491,17 @@
+ 		gz = NULL;
++
++	if (curp->bzip2) {
++		if ((fd = dup(fd)) == -1) {
++			mandoc_msg(MANDOCERR_DUP, 0, 0,
++			    "%s", strerror(errno));
++			return -1;
++		}
++		if ((bz = BZ2_bzdopen(fd, "rb")) == NULL) {
++			mandoc_msg(MANDOCERR_READ, 0, 0,
++			    "bzdopen: %s", strerror(errno));
++			close(fd);
++			return -1;
++		}
++	} else
++		bz = NULL;
+ 
+@@ -506,5 +525,8 @@
+ 		}
+-		ssz = curp->gzip ?
+-		    gzread(gz, fb->buf + (int)off, fb->sz - off) :
+-		    read(fd, fb->buf + (int)off, fb->sz - off);
++		if (curp->gzip)
++			ssz = gzread(gz, fb->buf + (int)off, fb->sz - off);
++		else if (curp->bzip2)
++			ssz = BZ2_bzread(bz, fb->buf + (int)off, fb->sz - off);
++		else
++			ssz = read(fd, fb->buf + (int)off, fb->sz - off);
+ 		if (ssz == 0) {
+@@ -515,7 +537,15 @@
+ 		if (ssz == -1) {
+-			if (curp->gzip)
++			if (curp->gzip) {
+ 				(void)gzerror(gz, &gzerrnum);
+-			mandoc_msg(MANDOCERR_READ, 0, 0, "%s",
+-			    curp->gzip && gzerrnum != Z_ERRNO ?
+-			    zError(gzerrnum) : strerror(errno));
++				mandoc_msg(MANDOCERR_READ, 0, 0, "%s",
++				    gzerrnum != Z_ERRNO ?
++				    zError(gzerrnum) : strerror(errno));
++			} else if (curp->bzip2) {
++				bzerrstr = BZ2_bzerror(bz, &bzerrnum);
++				mandoc_msg(MANDOCERR_READ, 0, 0, "%s",
++				    bzerrnum != BZ_IO_ERROR ?
++				    bzerrstr : strerror(errno));
++			} else
++				mandoc_msg(MANDOCERR_READ, 0, 0, "%s",
++				    strerror(errno));
+ 			break;
+@@ -529,2 +559,4 @@
+ 		    zError(gzerrnum));
++	if (curp->bzip2)
++		BZ2_bzclose(bz);
+ 	if (retval == -1) {
+@@ -630,2 +662,3 @@
+ 	curp->gzip = (cp != NULL && ! strcmp(cp + 1, "gz"));
++	curp->bzip2 = (cp != NULL && ! strcmp(cp + 1, "bz2"));
+ 
+@@ -641,3 +674,3 @@
+ 
+-	if ( ! curp->gzip) {
++	if ( ! curp->gzip && ! curp->bzip2) {
+ 		save_errno = errno;
+@@ -651,2 +684,10 @@
+ 		}
++		mandoc_asprintf(&cp, "%s.bz2", file);
++		fd = open(cp, O_RDONLY);
++		free(cp);
++		errno = save_errno;
++		if (fd != -1) {
++			curp->bzip2 = 1;
++			return fd;
++		}
+ 	}
+@@ -695,2 +736,3 @@
+ 	curp->gzip = 0;
++	curp->bzip2 = 0;
+ 	tag_alloc();

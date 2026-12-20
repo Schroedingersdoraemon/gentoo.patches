@@ -1,0 +1,11 @@
+--- a/plasmoid/package/contents/ui/DeviceDelegate.qml
++++ b/plasmoid/package/contents/ui/DeviceDelegate.qml
+@@ -115,7 +115,7 @@
+         // Clipboard
+         PlasmaExtras.MenuItem {
+             icon: "klipper"
+-            visible: clipboard.clipboard?.isAutoShareDisabled ?? false
++            visible: true
+             text: i18n("Send Clipboard")
+ 
+             onClicked: {
